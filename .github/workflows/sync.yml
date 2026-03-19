@@ -1,0 +1,57 @@
+name: Sync acli versions
+
+on:
+  schedule:
+    - cron: '0 */6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Fetch all existing tags
+        run: git fetch --tags
+
+      - name: Sync versions from homebrew-acli commit history
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # Extract all versions mentioned in commits to the formula file.
+          # Commit messages follow: "Brew formula update for acli version X.Y.Z-stable"
+          VERSIONS=$(gh api \
+            "repos/atlassian/homebrew-acli/commits?path=Formula/acli.rb&per_page=100" \
+            --paginate \
+            --jq '.[].commit.message' \
+            | grep -oP '(?<=version )\d+\.\d+\.\d+-stable' \
+            | sort -uV)
+
+          if [ -z "$VERSIONS" ]; then
+            echo "No versions found, exiting"
+            exit 1
+          fi
+
+          echo "Versions found on remote: $(echo "$VERSIONS" | tr '\n' ' ')"
+
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+
+          CREATED=0
+          for VERSION in $VERSIONS; do
+            if git ls-remote --tags origin "refs/tags/$VERSION" | grep -q .; then
+              echo "  $VERSION — already exists"
+            else
+              echo "  $VERSION — creating tag"
+              git tag "$VERSION"
+              git push origin "$VERSION"
+              CREATED=$((CREATED + 1))
+            fi
+          done
+
+          echo "Done — $CREATED new tag(s) created"
